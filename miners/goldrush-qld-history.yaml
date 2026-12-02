@@ -1,4 +1,4 @@
-# Not registered yet. base_url is the live Railway service.
+# Gold Rush miner definition. base_url is the live Railway service.
 # id and slug were checked as free on the devnode miner list on 2026-11-20 (re-check before registering).
 version: "1"
 kind: miner
@@ -7,29 +7,22 @@ slug: goldrush-qld-history
 protocol: generic
 name: Gold Rush Queensland Mine History
 description: >
-  Queensland historical gold mines, geology and mining history: reported production, closure year with the
-  reason quoted from the source, and ownership or tenure history, for a gold working named as the Geological
-  Survey of Queensland records it (or by its GSQ site number, the same key as the survey's MINOCC record).
-  Draws on the survey's full MINOCC 2017 database (production totals and dated rows in the unit recorded, years
-  worked, tenure holders, company report numbers) beside curated Queensland Government and Heritage Register
-  text and Geoscience Australia company data. Every figure carries its source and a quoted passage. Different
-  sources keep their own values and are never merged or estimated; disagreements are listed as conflicts, and
-  anything no source gives is listed under not_found. A closure reason is given only where a source states it.
-  Also answers land and rights questions for a site by live point queries to the official services: mining and
-  exploration tenure (tenure id, type, holder, status, grant and expiry dates), National Native Title Tribunal
-  determinations, applications and ILUAs, and land status (protected areas, Queensland Heritage Register places,
-  abandoned mines). Each record says whether it lies over the site point or within 2 km, and carries its source,
-  query URL, record id and the time it was checked. An expiry date, or the absence of a tenure, does not show that
-  ground is available. Also gives the closure-year gold price in today's US dollars (US CPI-U purchasing power).
-  Also answers "what might remain today" for a site: later exploration (Geological Survey of Queensland mineral
-  boreholes within 2 km, and the company report numbers the survey links to the site with title, year and report
-  link), modern reported mineral resources and reserves from Geoscience Australia (tonnes, grade, category,
-  reporting date, source; labelled as modern reported resources, never as gold left and kept apart from historical
-  production), access and infrastructure (straight-line distance to the nearest town, major road and operational
-  power line), and environmental records (environmental authorities, abandoned-mines records incl. tailings).
-  Ask "what might remain at <site>" for all four, one category ("drilling near Mount Morgan", "modern resources at
-  Brilliant Lode", "access and infrastructure at Gympie", "environmental records at Kidston"), or "everything about
-  <site> including what might remain today" for land and rights plus all four in one call.
+  Queensland historical gold mines, for a working named as the Geological Survey of Queensland records it (or its
+  GSQ site number). One question returns any of: (1) mine history: reported production, closure year (the reason
+  only where a source states it), years worked, owners and tenure holders, company report numbers; (2) gold price:
+  the price in any month or year from 1900, the price over the years a named mine was operating, and the closure-year
+  price then versus today in today's US dollars; (3) land and rights today: mining and exploration tenure (holder,
+  status, grant and expiry), native title determinations, applications and ILUAs, protected areas, heritage places
+  and abandoned-mines records, each over the site or within 2 km, checked live; (4) what might remain: later
+  exploration drilling and company reports, modern reported resources and reserves (never presented as gold left),
+  access and infrastructure (nearest town, major road, power line), and environmental records incl. tailings.
+  Sources: the survey's full MINOCC 2017 database, Queensland Government and Heritage Register text, Geoscience
+  Australia, the National Native Title Tribunal, the official US gold price before 1960 and the World Bank monthly
+  average after. Every figure carries its source and a quoted passage; sources are never merged or estimated, their
+  disagreements (including a survey disagreeing with itself) are stated, and anything no source gives is listed
+  under not_found. Ask, for example: "Tell me about Kidston", "gold price when Black Jack was operating", "what was
+  gold worth when Mount Morgan closed, in today's dollars", "land and rights at Gympie", "what might remain at Day
+  Dawn Lode", or "everything about <site>".
 base_url: https://goldrush.up.railway.app
 
 rate_limit_per_sec: 1
