@@ -1,0 +1,103 @@
+# Proposed replacement for goldrush-qld-history.yaml (description only). Not served until the registration is updated.
+# id and slug were checked as free on the devnode miner list on 2026-11-20 (re-check before registering).
+version: "1"
+kind: miner
+id: 7310050
+slug: goldrush-qld-history
+protocol: generic
+name: Gold Rush Queensland Mine History
+description: >
+  Queensland historical gold mines, for a working named as the Geological Survey of Queensland records it (or its
+  GSQ site number). One question returns any of: (1) mine history: reported production, closure year (the reason
+  only where a source states it), years worked, owners and tenure holders, company report numbers; (2) gold price:
+  the price in any month or year from 1900, the price over the years a named mine was operating, and the closure-year
+  price then versus today in today's US dollars; (3) land and rights today: mining and exploration tenure (holder,
+  status, grant and expiry), native title determinations, applications and ILUAs, protected areas, heritage places
+  and abandoned-mines records, each over the site or within 2 km, checked live; (4) what might remain: later
+  exploration drilling and company reports, modern reported resources and reserves (never presented as gold left),
+  access and infrastructure (nearest town, major road, power line), and environmental records incl. tailings.
+  Sources: the survey's full MINOCC 2017 database, Queensland Government and Heritage Register text, Geoscience
+  Australia, the National Native Title Tribunal, the official US gold price before 1960 and the World Bank monthly
+  average after. Every figure carries its source and a quoted passage; sources are never merged or estimated, their
+  disagreements (including a survey disagreeing with itself) are stated, and anything no source gives is listed
+  under not_found. Ask, for example: "Tell me about Kidston", "gold price when Black Jack was operating", "what was
+  gold worth when Mount Morgan closed, in today's dollars", "land and rights at Gympie", "what might remain at Day
+  Dawn Lode", or "everything about <site>".
+base_url: https://goldrush.up.railway.app
+
+rate_limit_per_sec: 1
+cache_ttl_sec: 3600
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+
+docs:
+  website: https://goldrush.up.railway.app/health
+
+limitations:
+  - code: LAND_LIVE_QUERIES
+    message: Land and rights answers query the Queensland Government and National Native Title Tribunal map services at answer time (2 km buffer, cached 24 hours per site). A layer that does not answer is listed under not_found with the reason. Tenure expiry dates and the absence of a tenure do not establish that ground is available; that needs legal confirmation. Native title records are as published by the NNTT on the checked date.
+  - code: REMAINING_NOT_A_RESERVE_ESTIMATE
+    message: Exploration, resource, access and environment rows show what was drilled, reported, mapped or registered near the site. They are not an estimate of gold remaining and say nothing about whether a deposit is economic. Resource figures are modern reported resources as published by Geoscience Australia, not historical production. Distances are straight-line, not route distance. Source layers that do not answer, and registers with no keyless spatial layer (contaminated land, environmental management), are listed under not_found.
+  - code: QUEENSLAND_GOLD_ONLY
+    message: Covers the 8,132 Queensland gold workings in the Geological Survey of Queensland MINOCC record. Of those, about 2,590 have a production figure, 2,450 a whole-site gold total, 2,450 years worked and 2,050 a tenure holder or company in MINOCC 2017 (a 2017 release); for the rest the answer says not_found.
+  - code: MAX_PARAM_LENGTH
+    message: question must be at most 256 characters
+    param: question
+    property: length
+    value_num: 256
+    operator: lte
+
+endpoints:
+  - path: /ask
+    external_path: /ask
+    method: GET
+    description: >
+      RESEARCH_QUERY_GENERAL about one Queensland historical gold mine or lode. Answers "how much gold did
+      Mount Morgan produce, when and why did it close, who owned it" with production figures (amount, unit as recorded,
+      period as integer years, source and record), closure year and quoted reason, years worked, owners and tenure, the
+      survey's site number (site_no), status, location and size band, conflicts between sources, and a not_found list.
+      The structured fields are top-level keys of the response next to answer and sources. Also returns monthly gold prices
+      when the question asks for the price of gold in a month or year. Land and rights questions ("who holds the tenure at
+      Mount Morgan", "native title at Brilliant Lode", "land status of site 494270", "everything about land and rights at
+      Mount Morgan") return tenure, native_title and land_status rows, each with source_ref, source_url, record id, whether it
+      contains the site point or lies within 2 km, and checked_at, plus a fixed caveat. "Gold price at closure vs today for
+      Brilliant Lode" returns gold_price_real: the closure-year price and the same amount in today's US dollars (US CPI-U).
+      "What might remain at Ravenswood" returns exploration (boreholes within 2 km, company reports linked by MINOCC),
+      resources (modern reported resources and reserves, labelled), access (nearest town, major road and power line,
+      straight line) and environment (environmental authorities, abandoned-mines records) rows, each with source_ref,
+      source_url, record id, relation (within_buffer, linked_by_minocc, nearest_straight_line or contains_site_point)
+      and checked_at, plus fixed caveats. "Drilling near Mount Morgan", "modern resources at Brilliant Lode", "access
+      and infrastructure at Gympie" and "environmental records at Kidston" return one category. "Everything about Mount
+      Morgan including what might remain today" returns land and rights plus all four in one call.
+    intents: [RESEARCH_QUERY_GENERAL]
+    params:
+      query:
+        required:
+          - name: question
+            type: string
+            intents: ["*"]
+            description: "The research question, at most 256 characters. Name one Queensland gold mine or lode as the Geological Survey of Queensland records it, for example: Tell me about the Mount Morgan gold mine, Queensland: who owned it, how much gold it produced, and when and why it closed. Or give 'site 494270'."
+
+input_schema:
+  type: object
+  required: [question]
+  properties:
+    question:
+      type: string
+      description: A question about one Queensland historical gold mine, by name or GSQ site number.
+
+semantics:
+  signal_mapping:
+    label_field: brief
+  supported_intents:
+    - RESEARCH_QUERY_GENERAL
+
+intent_mapping:
+  RESEARCH_QUERY_GENERAL:
+    endpoint: /ask
+    input:
+      question: { from: question }
+    output:
+      answer: { path: answer }
+      source_count: { path: source_count }
+      sources: { path: sources }
