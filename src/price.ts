@@ -185,8 +185,23 @@ export function describePrices(r: PriceResult, span: { from: string; to: string 
       : "") +
     (notes.length ? `Note: ${notes.join("; ")}. ` : "") +
     (r.not_found.length ? `Not found: ${r.not_found.join(" ")}` : "");
-  const first = r.rows[0]!;
-  const tag = hasOfficial && !hasMarket ? " (official US)" : "";
-  const brief = r.rows.length === 1 ? `Gold ${first.month}: US$${first.usd_per_oz}/oz${tag}` : `Gold ${first.month} to ${r.rows.at(-1)!.month}: US$${first.usd_per_oz} to ${r.rows.at(-1)!.usd_per_oz}/oz${tag}`;
-  return { answer, brief: brief.slice(0, 80) };
+  return { answer, brief: priceBrief(r.rows, span).slice(0, 80) };
+}
+
+/** A short line that stands on its own: the period, the price and its basis, e.g. "1959: US$35/oz, official price". */
+export function priceBrief(rows: PriceRow[], span: { from: string; to: string }): string {
+  const first = rows[0]!;
+  const last = rows.at(-1)!;
+  const official = rows.every((x) => x.price_basis === "official");
+  const market = rows.every((x) => x.price_basis === "market");
+  const basis = official ? "official price" : market ? (rows.length === 1 ? "monthly average" : "monthly averages") : "official, then market";
+  const wholeYears = span.from.endsWith("-01") && span.to.endsWith("-12");
+  const when = wholeYears
+    ? span.from.slice(0, 4) === span.to.slice(0, 4) ? span.from.slice(0, 4) : `${span.from.slice(0, 4)}-${span.to.slice(0, 4)}`
+    : rows.length === 1 ? first.month : `${first.month} to ${last.month}`;
+  const prices = rows.map((x) => x.usd_per_oz);
+  const lo = Math.min(...prices);
+  const hi = Math.max(...prices);
+  const value = lo === hi ? `US$${lo}/oz` : rows.length <= 2 || !wholeYears ? `US$${first.usd_per_oz} to US$${last.usd_per_oz}/oz` : `US$${lo}-${hi}/oz`;
+  return `${when}: ${value}, ${basis}`;
 }

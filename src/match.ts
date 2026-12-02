@@ -71,7 +71,7 @@ export function buildSiteIndex(sites: Site[]): SiteIndex {
 }
 
 export type Resolution =
-  | { kind: "found"; site: Site; others: Site[]; matchedBy: "site_no" | "name" }
+  | { kind: "found"; site: Site; others: Site[]; matchedBy: "site_no" | "name" | "place" }
   | { kind: "ambiguous"; candidates: Site[] }
   | { kind: "elsewhere"; candidates: Site[]; asked: string[] }
   | { kind: "none"; closest: string[] };
@@ -87,7 +87,13 @@ export function resolveSite(question: string, index: SiteIndex): Resolution {
   }
 
   const words = normalizeName(question).split(" ").filter(Boolean);
-  let best: { norm: string; sites: Site[] } | null = null;
+  // Words of a multi-word place named in the question ("Charters Towers"): a fragment of it ("Towers") is not a mine name.
+  const placeWords = new Set<string>();
+  for (let n = 2; n <= 4; n++) for (let i = 0; i + n <= words.length; i++) {
+    const gram = words.slice(i, i + n).join(" ");
+    if (index.sheets.has(gram)) gram.split(" ").forEach((w) => placeWords.add(w));
+  }
+  let best: { norm: string; sites: Site[]; at: number; len: number } | null = null;
   for (let n = Math.min(index.maxWords, words.length); n >= 1 && !best; n--) {
     for (let i = 0; i + n <= words.length; i++) {
       const gram = words.slice(i, i + n).join(" ");
@@ -96,7 +102,8 @@ export function resolveSite(question: string, index: SiteIndex): Resolution {
       const parts = gram.split(" ");
       if (parts.every((w) => GENERIC.has(w))) continue;
       if (parts.length === 1 && (gram.length < 5 || /^\d+$/.test(gram))) continue;
-      if (!best || gram.length > best.norm.length) best = { norm: gram, sites };
+      if (parts.every((w) => placeWords.has(w)) && !index.sheets.has(gram)) continue;
+      if (!best || gram.length > best.norm.length) best = { norm: gram, sites, at: i, len: n };
     }
   }
   if (best) {
@@ -110,12 +117,22 @@ export function resolveSite(question: string, index: SiteIndex): Resolution {
       }
     }
     if (asked.size) {
-      const here = best.sites.filter((s) => s.sheet && asked.has(normalizeName(s.sheet)));
+      // A site is in the named place when its map sheet is that place or its recorded locality mentions it.
+      const inPlace = (s: Site) =>
+        (s.sheet && asked.has(normalizeName(s.sheet))) || [...asked].some((a) => normalizeName(s.locality ?? "").split(" ").join(" ").includes(a));
+      let here = best.sites.filter(inPlace);
+      const next = words[best.at + best.len];
+      if (!here.length && (!next || GENERIC.has(next))) {
+        // "Day Dawn mine at Charters Towers" is recorded as DAY DAWN LODE: longer names that start with the asked name, in that
+        // place. Not when the question goes on with more of a name ("Brilliant Dawn" is not BRILLIANT LODE).
+        const prefix = best.norm + " ";
+        here = [...index.byNo.values()].filter((s) => s.norm.startsWith(prefix) && inPlace(s));
+      }
       if (!here.length) {
         return { kind: "elsewhere", candidates: [...best.sites].sort((a, b) => sizeRank(b) - sizeRank(a)).slice(0, 10), asked: [...asked] };
       }
       sameName = best.sites;
-      best = { norm: best.norm, sites: here };
+      best = { ...best, sites: here };
     }
     const ranked = [...best.sites].sort((a, b) => sizeRank(b) - sizeRank(a) || a.site_no - b.site_no);
     const top = ranked[0]!;
@@ -125,7 +142,29 @@ export function resolveSite(question: string, index: SiteIndex): Resolution {
     return { kind: "ambiguous", candidates: ranked.slice(0, 10) };
   }
 
-  // Nothing matched: offer the closest real names by shared words.
+  // Nothing matched exactly. A distinctive word the question starts a site name with ("Pajingo" -> PAJINGO CINDY,
+  // PAJINGO SCOTT LODE) gives real choices rather than a miss.
+  // Skipped: words of a place named in the question ("Towers" in Charters Towers), and a word followed by another part of a
+  // name ("Atlantis Reef" is a name we do not hold, not a request for any ATLANTIS site).
+  for (let i = 0; i < words.length; i++) if (index.sheets.has(words[i]!)) placeWords.add(words[i]!);
+  const NAME_PARTS = new Set(["REEF", "LODE", "HILL", "CREEK", "LEAD", "SHAFT", "CLAIM", "UNITED", "EXTENDED", "CONSOLS", "BLOCK", "PC", "NO"]);
+  const distinctive = words.filter((w, i) => !GENERIC.has(w) && w.length >= 5 && !/^\d+$/.test(w) && !placeWords.has(w) && !NAME_PARTS.has(words[i + 1] ?? "") && !(words[i + 1] && !GENERIC.has(words[i + 1]!)));
+  for (const w of distinctive) {
+    const starts = [...index.byNo.values()].filter((s) => s.norm === w || s.norm.startsWith(w + " "));
+    if (starts.length === 1) return { kind: "found", site: starts[0]!, others: [], matchedBy: "name" };
+    if (starts.length > 1) return { kind: "ambiguous", candidates: starts.sort((a, b) => sizeRank(b) - sizeRank(a) || a.site_no - b.site_no).slice(0, 10) };
+  }
+  // A place alone ("How much gold did Charters Towers produce?"): list the largest recorded workings there to choose from.
+  for (let n = 4; n >= 1; n--) {
+    for (let i = 0; i + n <= words.length; i++) {
+      const gram = words.slice(i, i + n).join(" ");
+      if (!index.sheets.has(gram)) continue;
+      const there = [...index.byNo.values()].filter((s) => s.sheet && normalizeName(s.sheet) === gram && sizeRank(s) >= 3);
+      if (there.length === 1) return { kind: "found", site: there[0]!, others: [], matchedBy: "place" };
+      if (there.length) return { kind: "ambiguous", candidates: there.sort((a, b) => sizeRank(b) - sizeRank(a) || a.site_no - b.site_no).slice(0, 10) };
+    }
+  }
+  // Otherwise offer the closest real names by shared words.
   const asked = new Set(words.filter((w) => !GENERIC.has(w) && w.length > 2));
   const scored: [number, string][] = [];
   for (const [norm] of index.byName) {

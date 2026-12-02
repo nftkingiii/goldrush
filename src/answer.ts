@@ -1,6 +1,7 @@
 import { gaDepositUrl, gsqSiteUrl } from "./sources.ts";
-import type { Site } from "./match.ts";
+import { sizeRank, type Site } from "./match.ts";
 import { MINOCC_KEY, sourceKey } from "./minocc.ts";
+import { mergePeriods, spanText } from "./periods.ts";
 import type { ClosureRecord, EvidenceRecord, OwnershipRecord, ProductionRecord, ReferenceRecord, Store, YearsWorkedRecord } from "./store.ts";
 
 export interface SiteAnswer {
@@ -11,7 +12,7 @@ export interface SiteAnswer {
 }
 
 const GSQ_REF = "GSQ-MINOCC";
-const title = (s: string | null) => (s ? s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()) : "");
+export const title = (s: string | null) => (s ? s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()) : "");
 
 function period(from: number | string | null, to: number | string | null): string {
   if (from && to) return from === to ? String(from) : `${from} to ${to}`;
@@ -149,6 +150,9 @@ export function buildSiteAnswer(store: Store, site: Site, others: Site[], matche
 
   const sizeBand = site.size ? `${site.size.toLowerCase()}${site.size_def ? `, ${site.size_def.toLowerCase().replace("tonnes", "t")}` : ""}` : "size not recorded";
   const parts: string[] = [
+    ...(matchedBy === "place"
+      ? [`No working of the name asked is recorded; ${title(site.name)} is the only medium or larger gold working the survey records on the ${title(site.sheet)} map sheet, so it is described here.`]
+      : []),
     `${title(site.name)} (GSQ site ${site.site_no}, ${site.locality ? site.locality.toLowerCase().replace(/\.$/, "") : "locality not recorded"}) is recorded by the Geological Survey of Queensland as ${site.mine_status ? title(site.mine_status).toLowerCase() : "status not recorded"}, gold size band ${sizeBand}.`,
   ];
   const fmtOz = (p: (typeof production)[number]) => {
@@ -171,13 +175,35 @@ export function buildSiteAnswer(store: Store, site: Site, others: Site[], matche
     parts.push(`Closure: ${lines.join("; ")}.`);
   }
   for (const y of yearsWorked) {
-    const span = y.periods.filter((p) => p.start_year !== null || p.end_year !== null).map((p) => `${p.start_year ?? "?"}-${p.end_year ?? "(no end year)"}`);
-    if (span.length) parts.push(`Years worked per ${label(y.source_ref)}: ${span.join(", ")}.`);
+    const merged = mergePeriods(y.periods).map(spanText);
+    const open = y.periods.filter((p) => (p.start_year === null) !== (p.end_year === null)).map((p) => `${p.start_year ?? "?"}-${p.end_year ?? "(no end year)"}`);
+    const all = [...merged, ...open];
+    if (all.length) parts.push(`Years worked per ${label(y.source_ref)}: ${all.join(", ")}${merged.length < y.periods.length - open.length ? ` (${y.periods.length - open.length} recorded periods, sorted and joined where they overlap or adjoin)` : ""}.`);
+  }
+  // The survey's own records can disagree on when activity ended: say so instead of printing both silently.
+  // Compared within one entity only: a lode total and one mine's working years are different things.
+  const dateNotes: Record<string, unknown>[] = [];
+  const minoccClosures = closure.filter((c) => isMinocc(c.source_ref));
+  for (const entity of new Set(minoccClosures.map((c) => c.entity))) {
+    const lastClosure = Math.max(...minoccClosures.filter((c) => c.entity === entity).map((c) => c.year));
+    const rows = production.filter((p) => isMinocc(p.source_ref) && p.entity === entity && p.period_to !== null);
+    if (!rows.length) continue;
+    const lastProduction = Math.max(...rows.map((p) => p.period_to as number));
+    if (lastProduction === lastClosure) continue;
+    const text = `GSQ MINOCC 2017 disagrees with itself on when activity ended at ${entity}: its Production rows run to ${lastProduction}, while its MineHist table ends the last working period in ${lastClosure}. Both are shown as recorded; neither is chosen${lastProduction > lastClosure ? " (production recorded after working ended can be the processing of remaining ore, but the survey does not say so)" : ""}.`;
+    parts.push(text);
+    dateNotes.push({ entity, last_production_year: lastProduction, last_working_year: lastClosure, text });
   }
   if (ownership.length) parts.push(`Ownership and tenure: ${ownership.map((o) => `${o.owner as string}${o.period_from ? ` (${period(o.period_from as number, o.period_to as number | null)})` : ""} per ${label(o.source_ref as string)}`).join("; ")}.`);
   for (const r of references) parts.push(`${src(r.source_ref).label} lists ${r.cr_numbers.length} company report${r.cr_numbers.length > 1 ? "s" : ""} for this site: ${r.cr_numbers.slice(0, 8).map((n) => `CR ${n}`).join(", ")}${r.cr_numbers.length > 8 ? ", ..." : ""}.`);
   if (conflicts.length) parts.push(`The recorded figures disagree on ${conflicts.map((c) => c.field as string).join(" and ")}; every value is kept above, none is merged or chosen.`);
   if (notFound.length) parts.push(`Not found: ${notFound.join("; ")}.`);
+  // A site named like its district (Ravenswood, Croydon) may not be the working the reader means: name the larger ones there.
+  const larger = [...store.sites.byNo.values()]
+    .filter((s) => s.sheet && s.sheet.toUpperCase() === site.name.toUpperCase() && s.site_no !== site.site_no && sizeRank(s) >= 3 && sizeRank(s) > sizeRank(site))
+    .sort((a, b) => sizeRank(b) - sizeRank(a) || a.site_no - b.site_no)
+    .slice(0, 6);
+  if (larger.length) parts.push(`This is the site recorded under the name ${title(site.name)}. Larger gold workings recorded on the ${title(site.sheet)} map sheet (ask by name or 'site <number>'): ${larger.map((s) => `${title(s.name)} (site ${s.site_no}, ${s.size?.toLowerCase()})`).join(", ")}.`);
   if (others.length) parts.push(`Other GSQ gold sites with the same name (not described here): ${others.slice(0, 5).map((o) => `${o.site_no} (${o.sheet ? title(o.sheet) : "no sheet"}, ${o.size?.toLowerCase() ?? "size not recorded"})`).join(", ")}.`);
 
   const au = [...shown, ...dated].filter((p) => p.commodity === "gold" && p.ore_class !== "alluvial");
@@ -205,6 +231,9 @@ export function buildSiteAnswer(store: Store, site: Site, others: Site[], matche
       production,
       closure,
       years_worked: yearsWorked,
+      years_worked_merged: yearsWorked.map((y) => ({ periods: mergePeriods(y.periods), source_ref: y.source_ref })),
+      date_notes: dateNotes,
+      larger_workings_same_sheet: larger.map((s) => ({ site_no: s.site_no, name: title(s.name), size_band: s.size })),
       ownership,
       references,
       conflicts,

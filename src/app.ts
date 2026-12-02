@@ -1,10 +1,12 @@
-import { buildSiteAnswer } from "./answer.ts";
+import { buildSiteAnswer, title } from "./answer.ts";
 import { BUFFER_M, CAVEAT, createLand, describeLand, type Category, type Land } from "./land.ts";
 import { MINOCC_KEY } from "./minocc.ts";
 import { ACCESS_LABEL, CAVEATS, REMAINING_CAVEAT, REM_CATEGORIES, RESOURCE_LABEL, createRemaining, describeRemaining, type RemCategory, type Remaining } from "./remaining.ts";
 import { REAL_LABEL, realGoldPrice } from "./real.ts";
 import { resolveSite, type Site } from "./match.ts";
+import { describePeriodPrice, pricesOverSpans, siteSpans, spanText } from "./periods.ts";
 import { describePrices, lookupPrices, parseSpan } from "./price.ts";
+import { gsqSiteUrl } from "./sources.ts";
 import type { Store } from "./store.ts";
 
 export interface Reply {
@@ -86,6 +88,11 @@ export function createHandler(store: Store, deps: HandlerDeps = {}) {
     }
     if (!/\bgold\b/i.test(question)) return { status: 422, body: { error: "not_a_gold_price_question", hint: "Ask for the gold price in a month or year, for example: gold price in March 1980." } };
     const span = parseSpan(question);
+    if ("error" in span && span.error === "no_period") {
+      // "What was the gold price when <mine> was operating?": use the mine's own recorded working periods.
+      const op = operatingPrice(question);
+      if (op) return op;
+    }
     if ("error" in span) return { status: 422, body: { error: span.error, hint: SPAN_ERRORS[span.error] } };
     const result = lookupPrices(store.gold, span);
     const { answer, brief } = describePrices(result, span);
@@ -94,6 +101,45 @@ export function createHandler(store: Store, deps: HandlerDeps = {}) {
       body: {
         answer, source_count: result.sources.length, sources: result.sources, brief,
         gold_price: result.rows, period: span, not_found: result.not_found,
+        series_coverage: { from: store.gold.first, to: store.gold.last },
+      },
+    };
+  }
+
+  /** The gold price over a named mine's recorded working periods, or null when no mine or no dated period is found. */
+  function operatingPrice(question: string): Reply | null {
+    const r = resolveSite(question, store.sites);
+    // A named place or several same-name sites: show the real choices rather than asking for a date.
+    if (r.kind === "ambiguous" || r.kind === "elsewhere") return resolve(question) as Reply;
+    if (r.kind !== "found") return null;
+    const spans = siteSpans(store, r.site.site_no);
+    if (!spans.length) return null;
+    const name = title(r.site.name);
+    const res = pricesOverSpans(store, spans);
+    const lines = res.periods.map(describePeriodPrice);
+    const priced = res.periods.filter((p) => p.low_usd_per_oz !== null);
+    const answer =
+      `${name} (GSQ site ${r.site.site_no}) was worked in ${spans.map(spanText).join(", ")} per GSQ MINOCC 2017 MineHist. ` +
+      `Gold price over those years: ${lines.join("; ")}. ` +
+      (res.periods.some((p) => p.basis !== "market")
+        ? `Before 1960 the figure is the official US price ($20.67 under the Gold Act of 1900, $35 from 31 January 1934), not a market price. `
+        : "") +
+      `From 1960 the figure is the World Bank monthly average. Ask for a single month or year for the monthly values.`;
+    const b = priced[0];
+    const brief = (
+      priced.length === 1 && b
+        ? `${name} ${b.period}: ${b.low_usd_per_oz === b.high_usd_per_oz ? `US$${b.low_usd_per_oz}` : `US$${b.low_usd_per_oz}-${b.high_usd_per_oz}`}/oz, ${b.basis === "official" ? "official price" : b.basis === "market" ? "market average" : "official, then market"}`
+        : priced.length
+          ? `${name}, worked ${spanText({ from: spans[0]!.from, to: spans.at(-1)!.to })}: gold US$${Math.min(...priced.map((p) => p.low_usd_per_oz!))}-${Math.max(...priced.map((p) => p.high_usd_per_oz!))}/oz`
+          : `${name}: no gold price held for its working years`
+    ).slice(0, 80);
+    return {
+      status: 200,
+      body: {
+        answer, source_count: res.sources.length + 1, sources: [gsqSiteUrl(r.site.site_no), ...res.sources], brief,
+        site_no: r.site.site_no, site_name: name, matched_by: r.matchedBy,
+        periods_used: spans.map((s) => ({ ...s, basis: "GSQ MINOCC 2017 MineHist, merged where periods overlap or adjoin" })),
+        gold_price_by_period: res.periods, gold_price: res.rows, not_found: res.not_found,
         series_coverage: { from: store.gold.first, to: store.gold.last },
       },
     };
@@ -219,7 +265,7 @@ export function createHandler(store: Store, deps: HandlerDeps = {}) {
       status: 200,
       body: {
         answer, source_count: 1 + g.price_source_urls.length, sources: [g.source_url, ...g.price_source_urls],
-        brief: `${head.site_name} ${year}: US$${g.nominal_usd_per_oz} = US$${g.real_usd_per_oz_in_latest_dollars} today`.slice(0, 80),
+        brief: `${head.site_name}, ended ${year}: US$${g.nominal_usd_per_oz}/oz ${year < 1960 ? "official price" : "average"}, US$${Math.round(g.real_usd_per_oz_in_latest_dollars)} today`.slice(0, 80),
         ...head, closure_year_used: used, gold_price_real: [{ ...g, record_id: `CPIAUCNS ${year} average against ${g.cpi_latest_month}` }], not_found: [], checked_at: checkedAt,
         cpi: { series: store.cpi.series, licence: store.cpi.licence, snapshot_date: store.cpi.fetched },
       },
